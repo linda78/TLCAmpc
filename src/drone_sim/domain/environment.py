@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from typing import Literal
 
 import numpy as np
 
@@ -335,3 +336,50 @@ def composite(
     lowest = min(p.center[2] - shape_half_sizes(p.shape)[2] for p in parts)
     shifted = [replace(p, center=(p.center[0], p.center[1], p.center[2] - lowest)) for p in parts]
     return _object(id, "composite", footpoint, shifted, z, yaw_deg)
+
+
+def _cone_slices(center: np.ndarray, cone: Cone, slices: int) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Stack of boxes around a cone: slice i is as wide as the cone at its lower edge."""
+    base_z = center[2] - cone.height / 2
+    slice_height = cone.height / slices
+    boxes = []
+    for i in range(slices):
+        half_width = cone.radius * (1 - i / slices)
+        box_center = np.array([center[0], center[1], base_z + (i + 0.5) * slice_height])
+        boxes.append((box_center, np.array([half_width, half_width, slice_height / 2])))
+    return boxes
+
+
+def solver_primitives(
+    obj: EnvironmentObject,
+    system: Literal["A", "B"],
+    slices: int = 6,
+    floor_z: float = 0.0,
+) -> list[tuple[np.ndarray, np.ndarray]] | list[Part]:
+    """Simplified shapes of an object for the solver, in world coordinates.
+
+    System "A" gives axis-aligned boxes as (center, half_extents) arrays, the form the solver
+    already uses for obstacles. A box stays one box, a cylinder or sphere becomes one box around
+    it, and a cone becomes `slices` stacked boxes that enclose it. System "B" gives the parts
+    themselves with world centres (boxes stay boxes); `slices` is not used.
+
+    :param obj: the object
+    :param system: "A" (boxes) or "B" (exact shapes)
+    :param slices: number of boxes per cone for system "A", at least 1
+    :param floor_z: height of the floor in metres
+    :return: list of (center, half_extents) for "A", list of Part for "B"
+    """
+    if system == "B":
+        return obj.world_parts(floor_z)
+    if system != "A":
+        raise ValueError(f"system must be 'A' or 'B', got {system!r}")
+    if isinstance(slices, bool) or not isinstance(slices, int) or slices < 1:
+        raise ValueError(f"slices must be an integer of at least 1, got {slices!r}")
+    boxes: list[tuple[np.ndarray, np.ndarray]] = []
+    for part in obj.world_parts(floor_z):
+        center = np.asarray(part.center, dtype=float)
+        if isinstance(part.shape, Cone):
+            boxes.extend(_cone_slices(center, part.shape, slices))
+        else:
+            boxes.append((center, np.asarray(shape_half_sizes(part.shape), dtype=float)))
+    return boxes

@@ -20,6 +20,7 @@ from drone_sim.domain.environment import (
     fir,
     house,
     shape_half_sizes,
+    solver_primitives,
     sphere,
 )
 
@@ -334,3 +335,82 @@ def test_yaw_keeps_lowest_point_on_floor(yaw_deg: int) -> None:
     obj = house("h", (1.0, 1.0), (6.0, 4.0, 5.0), z=1.0, yaw_deg=yaw_deg)
     low, _ = obj.bounding_box(floor_z=2.0)
     assert low[2] == pytest.approx(3.0)
+
+
+def test_system_a_box_is_one_box() -> None:
+    boxes = solver_primitives(box("b", (1.0, 2.0), (2.0, 4.0, 6.0)), "A")
+    assert len(boxes) == 1
+    center, half = boxes[0]
+    np.testing.assert_allclose(center, [1.0, 2.0, 3.0])
+    np.testing.assert_allclose(half, [1.0, 2.0, 3.0])
+
+
+@pytest.mark.parametrize(
+    "obj, half",
+    [
+        (cylinder("c", (0.0, 0.0), 0.6, 6.0), [0.6, 0.6, 3.0]),
+        (sphere("s", (0.0, 0.0), 0.8), [0.8, 0.8, 0.8]),
+    ],
+)
+def test_system_a_round_shape_is_one_box(obj: EnvironmentObject, half: list[float]) -> None:
+    boxes = solver_primitives(obj, "A")
+    assert len(boxes) == 1
+    np.testing.assert_allclose(boxes[0][1], half)
+
+
+@pytest.mark.parametrize("slices, count", [(1, 2), (3, 4), (6, 7)])
+def test_system_a_fir_box_count(slices: int, count: int) -> None:
+    assert len(solver_primitives(_fir(), "A", slices=slices)) == count
+
+
+def test_system_a_fir_three_slices() -> None:
+    boxes = solver_primitives(_fir(), "A", slices=3)
+    trunk_center, trunk_half = boxes[0]
+    np.testing.assert_allclose(trunk_center, [1.0, -2.0, 0.5])
+    np.testing.assert_allclose(trunk_half, [0.2, 0.2, 0.5])
+    third = 4.0 / 3
+    for i, (center, half) in enumerate(boxes[1:]):
+        width = 1.2 * (1 - i / 3)
+        np.testing.assert_allclose(center, [1.0, -2.0, 1.0 + (i + 0.5) * third])
+        np.testing.assert_allclose(half, [width, width, third / 2])
+
+
+def test_system_a_slices_stack_without_gap() -> None:
+    crown = solver_primitives(_fir(), "A", slices=6)[1:]
+    tops = [c[2] + h[2] for c, h in crown]
+    bottoms = [c[2] - h[2] for c, h in crown]
+    assert bottoms[0] == pytest.approx(1.0)
+    assert tops[-1] == pytest.approx(5.0)
+    assert bottoms[1:] == pytest.approx(tops[:-1])
+
+
+def test_system_a_house_is_two_boxes() -> None:
+    assert len(solver_primitives(house("h", (0.0, 0.0), (6.0, 4.0, 5.0)), "A")) == 2
+
+
+def test_system_a_uses_floor_and_z() -> None:
+    center, half = solver_primitives(box("b", (0.0, 0.0), (1.0, 1.0, 2.0), z=1.0), "A", floor_z=2.0)[0]
+    assert center[2] - half[2] == pytest.approx(3.0)
+
+
+def test_system_b_fir_gives_world_parts() -> None:
+    parts = solver_primitives(_fir(), "B")
+    assert [p.name for p in parts] == ["trunk", "crown"]
+    assert isinstance(parts[1].shape, Cone)
+    assert (parts[1].shape.radius, parts[1].shape.height) == pytest.approx((1.2, 4.0))
+    assert parts[1].center == pytest.approx((1.0, -2.0, 3.0))
+
+
+def test_system_b_ignores_slices() -> None:
+    assert len(solver_primitives(_fir(), "B", slices=6)) == 2
+
+
+def test_solver_primitives_rejects_unknown_system() -> None:
+    with pytest.raises(ValueError):
+        solver_primitives(_fir(), "C")  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("slices", [0, -1, 2.5, True])
+def test_system_a_rejects_bad_slices(slices: int) -> None:
+    with pytest.raises(ValueError):
+        solver_primitives(_fir(), "A", slices=slices)
