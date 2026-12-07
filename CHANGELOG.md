@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
+## [Unreleased]
+
+### Added
+- Domain model for environment objects (`domain/environment.py`): box, cylinder, sphere and cone shapes, builders for box, cylinder, sphere, fir, house and composite objects, and `solver_primitives` (stacked boxes or exact shapes). Not yet used by the simulator or the scenario file.
+
 
 ## [v3.0] — 2026-04-08 (LSTM Trajectory Prediction with VAE)
 
