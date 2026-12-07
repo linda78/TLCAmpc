@@ -7,6 +7,7 @@ import dataclasses
 import numpy as np
 import pytest
 
+from drone_sim.domain.constraints import points_to_box_dist
 from drone_sim.domain.environment import (
     Box,
     Cone,
@@ -414,3 +415,101 @@ def test_solver_primitives_rejects_unknown_system() -> None:
 def test_system_a_rejects_bad_slices(slices: int) -> None:
     with pytest.raises(ValueError):
         solver_primitives(_fir(), "A", slices=slices)
+
+
+def _surface_points(part: Part, count: int, rng: np.random.Generator) -> np.ndarray:
+    """Points on the true surface of a part (world centre), including edges and corners."""
+    c = np.asarray(part.center, dtype=float)
+    shape = part.shape
+    if isinstance(shape, Sphere):
+        v = rng.normal(size=(count, 3))
+        return c + shape.radius * v / np.linalg.norm(v, axis=1, keepdims=True)
+    if isinstance(shape, Box):
+        half = np.asarray(shape.size) / 2
+        pts = rng.uniform(-1.0, 1.0, size=(count, 3))
+        axis = rng.integers(0, 3, size=count)
+        pts[np.arange(count), axis] = rng.choice([-1.0, 1.0], size=count)
+        corners = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], dtype=float)
+        return c + np.vstack([pts, corners]) * half
+    bottom = c[2] - shape.height / 2
+    angle = rng.uniform(0.0, 2 * np.pi, size=count)
+    t = rng.uniform(0.0, 1.0, size=count)
+    if isinstance(shape, Cylinder):
+        side_r = np.full(count, shape.radius)
+    else:
+        side_r = shape.radius * (1 - t)
+    side = np.column_stack([side_r * np.cos(angle), side_r * np.sin(angle), bottom + t * shape.height])
+    disc_r = shape.radius * np.sqrt(rng.uniform(0.0, 1.0, size=count))
+    base = np.column_stack([disc_r * np.cos(angle), disc_r * np.sin(angle), np.full(count, bottom)])
+    rim = np.column_stack([shape.radius * np.cos(angle), shape.radius * np.sin(angle), np.full(count, bottom)])
+    pts = [side, base, rim]
+    if isinstance(shape, Cylinder):
+        top = bottom + shape.height
+        pts.append(np.column_stack([base[:, 0], base[:, 1], np.full(count, top)]))
+        pts.append(np.column_stack([rim[:, 0], rim[:, 1], np.full(count, top)]))
+    else:
+        pts.append(np.array([[0.0, 0.0, bottom + shape.height]]))
+    return c * [1.0, 1.0, 0.0] + np.vstack(pts)
+
+
+def _largest_gap(points: np.ndarray, boxes: list[tuple[np.ndarray, np.ndarray]]) -> float:
+    """Largest distance of any point to its nearest box; at most 0 means every point is enclosed."""
+    dists = np.stack([points_to_box_dist(points, center, half, eps=0.0) for center, half in boxes])
+    return float(np.max(np.min(dists, axis=0)))
+
+
+_ENCLOSURE_OBJECTS = [
+    fir("fir-1", (1.0, -2.0), 1.2, 5.0),
+    fir("fir-2", (0.0, 0.0), 2.0, 8.0, trunk_radius=0.5, trunk_height=2.0, z=1.0),
+    cylinder("tower-1", (3.0, 3.0), 0.6, 6.0),
+    sphere("ball-1", (0.0, 4.0), 0.8, z=3.0),
+    box("wall-1", (-1.0, 1.0), (0.3, 5.0, 2.0), yaw_deg=90),
+    house("house-1", (-4.0, 0.0), (6.0, 4.0, 5.0), yaw_deg=90),
+    composite(
+        "tower-2",
+        (2.0, 1.0),
+        [Part("pole", Cylinder(0.6, 5.0), (1.0, 0.0, 2.5)), Part("roof", Cone(0.8, 1.0), (1.0, 0.0, 5.5))],
+        yaw_deg=270,
+    ),
+]
+
+
+@pytest.mark.parametrize("slices", [1, 3, 6])
+@pytest.mark.parametrize("obj", _ENCLOSURE_OBJECTS, ids=lambda o: o.id)
+def test_system_a_encloses_true_shape(obj: EnvironmentObject, slices: int) -> None:
+    rng = np.random.default_rng(0)
+    floor_z = 0.5
+    points = np.vstack([_surface_points(p, 2000, rng) for p in obj.world_parts(floor_z)])
+    boxes = solver_primitives(obj, "A", slices=slices, floor_z=floor_z)
+    assert _largest_gap(points, boxes) <= 1e-9
+
+
+def test_enclosure_check_finds_points_outside() -> None:
+    rng = np.random.default_rng(0)
+    crown = _fir().world_parts()[1]
+    points = _surface_points(crown, 2000, rng)
+    too_thin = [
+        (center, half * [0.9, 0.9, 1.0]) for center, half in solver_primitives(_fir(), "A", slices=3)[1:]
+    ]
+    assert _largest_gap(points, too_thin) > 0.05
+
+
+def test_surface_points_lie_on_the_cone() -> None:
+    rng = np.random.default_rng(0)
+    crown = _fir().world_parts()[1]
+    points = _surface_points(crown, 500, rng)
+    rho = np.hypot(points[:, 0] - 1.0, points[:, 1] + 2.0)
+    height_above_base = points[:, 2] - 1.0
+    assert np.all(height_above_base >= -1e-12) and np.all(height_above_base <= 4.0 + 1e-12)
+    assert np.all(rho <= 1.2 * (1 - height_above_base / 4.0) + 1e-12)
+
+
+def test_system_a_one_slice_cone_is_base_box() -> None:
+    _, crown_half = solver_primitives(_fir(), "A", slices=1)[1]
+    np.testing.assert_allclose(crown_half, [1.2, 1.2, 2.0])
+
+
+def test_system_a_turned_house_boxes() -> None:
+    walls, roof = solver_primitives(house("h", (0.0, 0.0), (6.0, 4.0, 5.0), yaw_deg=90), "A")
+    np.testing.assert_allclose(walls[1], [2.0, 3.0, 2.0])
+    np.testing.assert_allclose(roof[1], [2.0, 3.0, 0.5])
