@@ -218,9 +218,19 @@ def _controller_spec(arm: Arm, horizon: int) -> ControllerSpec:
    return ControllerSpec(type=arm.controller_type, params=params)
 
 
-def build_arm_config(arm: Arm, scn: Scenario, seed: int, *, horizon: int = HORIZON) -> ScenarioConfig:
-   """Assemble a ScenarioConfig for one (arm, scenario, seed)."""
-   starts, targets = _starts_targets(scn, seed)
+def build_arm_config(arm: Arm, scn: Scenario, seed: int, *, horizon: int = HORIZON,
+                     positions: tuple[np.ndarray, np.ndarray] | None = None) -> ScenarioConfig:
+   """Assemble a ScenarioConfig for one (arm, scenario, seed).
+
+   positions: optional explicit (starts, targets), each (n_drones, 3). When given, the
+   scenario's own geometry and the seed jitter are skipped (used by run_e4_capacity).
+   """
+   if positions is None:
+      starts, targets = _starts_targets(scn, seed)
+   else:
+      starts, targets = (np.asarray(a, dtype=float) for a in positions)
+      if starts.shape != (scn.n_drones, 3) or targets.shape != (scn.n_drones, 3):
+         raise ValueError(f"positions must be two ({scn.n_drones}, 3) arrays, got {starts.shape} / {targets.shape}")
    physics = PhysicsSpec(type="linear_kinematics", id="default",
                          params={"v_max": V_MAX, "u_min": [-U_MAX] * 3, "u_max": [U_MAX] * 3})
    controller = _controller_spec(arm, horizon)
@@ -260,7 +270,7 @@ class TrialResult:
    n_drones: int
    seed: int
    horizon: int = HORIZON
-   outcome: str = "TIMEOUT"          # COMPLETED | DEADLOCK | INFEASIBLE | TIMEOUT
+   outcome: str = "TIMEOUT"          # COMPLETED | DEADLOCK | INFEASIBLE | TIMEOUT | WALLTIME
    completed: bool = False
    reached: int = 0
    energy: float = 0.0               # sum_i sum_k ||u||^2 * dt
@@ -303,10 +313,16 @@ def _margins_step(sim: Simulator) -> tuple[float, float]:
 
 
 def run_trial(arm: Arm, scn: Scenario, seed: int, *, max_steps: int = 800,
-              eps_v: float = 1e-2, stall_window: int = 60, horizon: int = HORIZON) -> TrialResult:
-   """Run one simulation trial and collect metrics."""
+              eps_v: float = 1e-2, stall_window: int = 60, horizon: int = HORIZON,
+              positions: tuple[np.ndarray, np.ndarray] | None = None,
+              max_wall_s: float | None = None) -> TrialResult:
+   """Run one simulation trial and collect metrics.
+
+   positions: optional explicit (starts, targets), see build_arm_config.
+   max_wall_s: optional wall-clock limit; exceeding it ends the trial with outcome WALLTIME.
+   """
    t0 = time.perf_counter()
-   cfg = build_arm_config(arm, scn, seed, horizon=horizon)
+   cfg = build_arm_config(arm, scn, seed, horizon=horizon, positions=positions)
    sim = Simulator.from_config(cfg)
    coord = sim.coordinator
    has_spheres = hasattr(coord, "active_spheres")
@@ -368,6 +384,10 @@ def run_trial(arm: Arm, scn: Scenario, seed: int, *, max_steps: int = 800,
             recent_speeds.pop(0)
          if len(recent_speeds) == stall_window and max(recent_speeds) < eps_v:
             res.outcome = "DEADLOCK"
+            break
+
+         if max_wall_s is not None and time.perf_counter() - t0 > max_wall_s:
+            res.outcome = "WALLTIME"
             break
 
    res.reached = sum(d.route.target_reached(position=d.position(), thresh=0.1) for d in sim.drones)
