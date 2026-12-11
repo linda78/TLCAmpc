@@ -170,6 +170,18 @@ class EnvironmentObjectConfig(BaseModel):
       )
 
 
+class EnvironmentFileConfig(BaseModel):
+   """Content of an environment file: a list of objects and optionally the room they stand in.
+
+   Unknown top-level fields are errors, like in the objects.
+   """
+
+   model_config = ConfigDict(extra="forbid")
+
+   objects: list[EnvironmentObjectConfig] = Field(default_factory=list)
+   room: RoomConfig | None = None
+
+
 class ScenarioConfig(BaseModel):
    dt: float = 0.1
    physics: PhysicsSpec | list[PhysicsSpec]
