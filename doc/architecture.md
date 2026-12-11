@@ -380,6 +380,10 @@ classDiagram
 | `DroneConfig` | Per-drone configuration (start, target, safety zone, colors, ...) |
 | `ObstacleConfig` / `RoomConfig` | Axis-aligned obstacle boxes; axis-aligned room box |
 | `registry` | Factory pattern: physics, controllers and coordinators are registered by name with `@register_*` and created from `{"type", "params"}` specs |
+| `Box` / `Cylinder` / `Sphere` / `Cone` | Shapes of environment objects (`environment.py`): frozen, sizes only; cylinder and cone stand along z |
+| `Part` / `EnvironmentObject` | A shape placed in an object; an object has an id, kind, footpoint, parts and height `z` above the floor. `world_parts()` and `bounding_box()` give world coordinates |
+| Builders (`environment.py`) | `box`, `cylinder`, `sphere`, `fir`, `house`, `composite`; `box`, `house` and `composite` can be turned with `yaw_deg` in 90° steps |
+| `solver_primitives` | Simplified shapes for the solver: system `"A"` gives `(center, half_extents)` boxes (a cone becomes stacked slices), system `"B"` gives the parts in world coordinates. Not yet used by the simulator or the scenario file |
 
 ### 2. Physics Layer (`physics/`)
 
