@@ -1,10 +1,29 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 ColorValue = str | list[float]
+
+# Numbers in environment files: finite, and for sizes also greater than 0.
+_Finite = Annotated[float, Field(allow_inf_nan=False)]
+_Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+
+EnvironmentKind = Literal["box", "house", "cylinder", "sphere", "fir"]
+
+# Size fields each kind needs, and the ones it may have in addition.
+_REQUIRED_SIZE_FIELDS: dict[str, frozenset[str]] = {
+   "box": frozenset({"size"}),
+   "house": frozenset({"size"}),
+   "cylinder": frozenset({"radius", "height"}),
+   "sphere": frozenset({"radius"}),
+   "fir": frozenset({"radius", "height"}),
+}
+_OPTIONAL_SIZE_FIELDS: dict[str, frozenset[str]] = {
+   "fir": frozenset({"trunk_radius", "trunk_height"}),
+}
+_SIZE_FIELDS = ("size", "radius", "height", "trunk_radius", "trunk_height")
 
 
 class PhysicsSpec(BaseModel):
@@ -76,6 +95,46 @@ class RoomConfig(BaseModel):
 
    min: list[float] = Field(..., min_length=3, max_length=3)
    max: list[float] = Field(..., min_length=3, max_length=3)
+
+
+class EnvironmentObjectConfig(BaseModel):
+   """One object of the environment as written in a scenario or environment file.
+
+   The fields depend on ``kind``: box and house need ``size``; cylinder needs ``radius`` and
+   ``height``; sphere needs ``radius``; fir needs ``radius`` and ``height`` and may have
+   ``trunk_radius`` and ``trunk_height``. A field that does not belong to the kind is an error,
+   and so is a field name this class does not know (for example a typo).
+
+   Units are metres and degrees. ``position`` is the centre of the footprint and ``z`` the height
+   of the lowest point above the floor. ``yaw_deg`` turns box and house in 90 degree steps and
+   has no effect on the round kinds. The ``id`` may be omitted; the scenario gives it a name.
+   """
+
+   model_config = ConfigDict(extra="forbid")
+
+   id: str | None = None
+   kind: EnvironmentKind
+   position: list[_Finite] = Field(..., min_length=2, max_length=2)
+   z: float = Field(0.0, ge=0, allow_inf_nan=False)
+   size: list[_Positive] | None = Field(None, min_length=3, max_length=3)
+   yaw_deg: Literal[0, 90, 180, 270] = 0
+   radius: _Positive | None = None
+   height: _Positive | None = None
+   trunk_radius: _Positive | None = None
+   trunk_height: _Positive | None = None
+
+   @model_validator(mode="after")
+   def _validate_fields_for_kind(self) -> EnvironmentObjectConfig:
+      label = f"{self.kind} {self.id!r}" if self.id is not None else self.kind
+      given = {name for name in _SIZE_FIELDS if getattr(self, name) is not None}
+      required = _REQUIRED_SIZE_FIELDS[self.kind]
+      missing = required - given
+      if missing:
+         raise ValueError(f"{label} needs {sorted(missing)}")
+      unused = given - required - _OPTIONAL_SIZE_FIELDS.get(self.kind, frozenset())
+      if unused:
+         raise ValueError(f"{label} does not use {sorted(unused)}")
+      return self
 
 
 class ScenarioConfig(BaseModel):
