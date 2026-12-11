@@ -146,6 +146,23 @@ def test_object_rejects_part_not_on_floor(center_z: float) -> None:
         EnvironmentObject("b", "box", (0.0, 0.0), (part,))
 
 
+@pytest.mark.parametrize("bad_z", [-0.1, float("nan"), float("inf"), float("-inf")])
+def test_object_rejects_negative_or_non_finite_z(bad_z: float) -> None:
+    part = Part("b", Box((1.0, 1.0, 1.0)), (0.0, 0.0, 0.5))
+    with pytest.raises(ValueError):
+        EnvironmentObject("b", "box", (0.0, 0.0), (part,), z=bad_z)
+
+
+@pytest.mark.parametrize("bad_z", [-1.0, float("nan")])
+def test_builders_reject_negative_or_non_finite_z(bad_z: float) -> None:
+    with pytest.raises(ValueError):
+        box("b", (0.0, 0.0), (1.0, 1.0, 1.0), z=bad_z)
+    with pytest.raises(ValueError):
+        fir("f", (0.0, 0.0), 1.2, 5.0, z=bad_z)
+    with pytest.raises(ValueError):
+        house("h", (0.0, 0.0), (6.0, 4.0, 5.0), z=bad_z)
+
+
 def test_world_parts_moves_centres_to_footpoint() -> None:
     parts = {p.name: p for p in _fir().world_parts()}
     assert parts["trunk"].center == pytest.approx((1.0, -2.0, 0.5))
