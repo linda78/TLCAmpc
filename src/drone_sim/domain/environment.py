@@ -5,6 +5,7 @@ Units are metres, z points up. Shapes only know their size; a Part places a shap
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Literal
@@ -130,7 +131,7 @@ class EnvironmentObject:
     :param kind: type of the object, for example "fir" or "house"
     :param footpoint: (x, y) centre of the footprint in metres
     :param parts: the parts, at least one; the lowest point of all parts must be at z = 0
-    :param z: height of the lowest point above the floor in metres
+    :param z: height of the lowest point above the floor in metres, a finite number of at least 0
     """
 
     id: str
@@ -142,6 +143,8 @@ class EnvironmentObject:
     def __post_init__(self) -> None:
         if len(self.footpoint) != 2:
             raise ValueError(f"Footpoint must have two values (x, y), got {self.footpoint}")
+        if not math.isfinite(self.z) or self.z < 0:
+            raise ValueError(f"Object {self.id!r}: z must be a finite number of at least 0, got {self.z}")
         if not self.parts:
             raise ValueError(f"Object {self.id!r} needs at least one part")
         lowest = min(p.center[2] - shape_half_sizes(p.shape)[2] for p in self.parts)
