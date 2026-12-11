@@ -4,6 +4,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from drone_sim.domain.environment import EnvironmentObject, box, cylinder, fir, house, sphere
+
 ColorValue = str | list[float]
 
 # Numbers in environment files: finite, and for sizes also greater than 0.
@@ -135,6 +137,37 @@ class EnvironmentObjectConfig(BaseModel):
       if unused:
          raise ValueError(f"{label} does not use {sorted(unused)}")
       return self
+
+   @model_validator(mode="after")
+   def _validate_domain_rules(self) -> EnvironmentObjectConfig:
+      # Building the object once makes the rules of the domain builders errors at load time.
+      self._build(self.id if self.id is not None else self.kind)
+      return self
+
+   def to_object(self, object_id: str | None = None) -> EnvironmentObject:
+      """Build the domain object described by this configuration.
+
+      :param object_id: name for the object; defaults to ``id`` of the configuration
+      :return: the environment object, standing at ``position`` with its lowest point at ``z``
+      :raises ValueError: if neither ``object_id`` nor ``id`` is set
+      """
+      name = object_id if object_id is not None else self.id
+      if name is None:
+         raise ValueError(f"{self.kind} has no id; pass object_id")
+      return self._build(name)
+
+   def _build(self, name: str) -> EnvironmentObject:
+      if self.kind == "box":
+         return box(name, self.position, self.size, self.z, self.yaw_deg)  # type: ignore[arg-type]
+      if self.kind == "house":
+         return house(name, self.position, self.size, self.z, self.yaw_deg)  # type: ignore[arg-type]
+      if self.kind == "cylinder":
+         return cylinder(name, self.position, self.radius, self.height, self.z)  # type: ignore[arg-type]
+      if self.kind == "sphere":
+         return sphere(name, self.position, self.radius, self.z)  # type: ignore[arg-type]
+      return fir(
+         name, self.position, self.radius, self.height, self.trunk_radius, self.trunk_height, self.z  # type: ignore[arg-type]
+      )
 
 
 class ScenarioConfig(BaseModel):

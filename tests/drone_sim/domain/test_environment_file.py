@@ -8,6 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from drone_sim.domain.config import EnvironmentObjectConfig
+from drone_sim.domain.environment import box, cylinder, fir, house, sphere
 
 _VALID: dict[str, dict[str, Any]] = {
     "box": {"kind": "box", "position": [-1.0, 1.0], "size": [0.3, 5.0, 2.0]},
@@ -157,3 +158,48 @@ def test_json_nan_literal_is_an_error() -> None:
     text = '{"kind": "sphere", "position": [0.0, 0.0], "radius": NaN}'
     with pytest.raises(ValidationError):
         EnvironmentObjectConfig.model_validate_json(text)
+
+
+def test_to_object_equals_the_builder_call_for_every_kind() -> None:
+    expected = {
+        "box": box("o", (-1.0, 1.0), (0.3, 5.0, 2.0)),
+        "house": house("o", (-4.0, 0.0), (6.0, 4.0, 5.0), yaw_deg=90),
+        "cylinder": cylinder("o", (3.0, 3.0), 0.6, 6.0),
+        "sphere": sphere("o", (0.0, 4.0), 0.8, z=3.0),
+        "fir": fir("o", (1.0, -2.0), 1.2, 5.0, trunk_radius=0.2, trunk_height=1.0),
+    }
+    for kind, obj in expected.items():
+        assert EnvironmentObjectConfig(**_VALID[kind]).to_object("o") == obj, kind
+
+
+def test_to_object_uses_the_id_of_the_configuration() -> None:
+    config = EnvironmentObjectConfig(**_with("sphere", id="ball-1"))
+    assert config.to_object().id == "ball-1"
+
+
+def test_to_object_argument_overrides_the_id() -> None:
+    config = EnvironmentObjectConfig(**_with("sphere", id="ball-1"))
+    assert config.to_object("ball-2").id == "ball-2"
+
+
+def test_to_object_without_any_id_is_an_error() -> None:
+    with pytest.raises(ValueError, match="no id"):
+        EnvironmentObjectConfig(**_VALID["sphere"]).to_object()
+
+
+def test_to_object_keeps_z_and_yaw() -> None:
+    low, _ = EnvironmentObjectConfig(**_VALID["sphere"]).to_object("s").bounding_box(floor_z=1.0)
+    assert low[2] == pytest.approx(1.0 + 3.0)
+    low, high = EnvironmentObjectConfig(**_VALID["house"]).to_object("h").bounding_box()
+    assert (low[:2] == pytest.approx([-6.0, -3.0])) and (high[:2] == pytest.approx([-2.0, 3.0]))
+
+
+def test_fir_without_trunk_fields_uses_the_builder_defaults() -> None:
+    config = EnvironmentObjectConfig(kind="fir", position=[1.0, -2.0], radius=1.2, height=5.0)
+    assert config.to_object("f") == fir("f", (1.0, -2.0), 1.2, 5.0)
+
+
+@pytest.mark.parametrize("changes", [{"trunk_radius": 1.2}, {"trunk_radius": 2.0}, {"trunk_height": 5.0}, {"trunk_height": 6.0}])
+def test_fir_with_too_large_trunk_is_an_error_at_load_time(changes: dict[str, float]) -> None:
+    with pytest.raises(ValidationError, match="trunk"):
+        EnvironmentObjectConfig(**_with("fir", **changes))
