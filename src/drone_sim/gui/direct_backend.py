@@ -40,7 +40,7 @@ class DirectBackend(SimulationBackend):
 
    def load_config(self, path: Path) -> SimState:
       cfg_json = json.loads(Path(path).read_text(encoding="utf-8"))
-      cfg = ScenarioConfig.model_validate(cfg_json)
+      cfg = ScenarioConfig.model_validate(cfg_json, context={"scenario_dir": Path(path).parent})
       self._cfg = cfg
       self._config_path = Path(path)
       self._sim = Simulator.from_config(cfg)

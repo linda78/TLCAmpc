@@ -182,7 +182,7 @@ def run_one_mode(config_path: str, mode: str, steps: int) -> ModeResult:
         cfg_dict = build_mode_config(raw, mode)
 
         # 3. Validate and build Simulator
-        scenario = ScenarioConfig.model_validate(cfg_dict)
+        scenario = ScenarioConfig.model_validate(cfg_dict, context={"scenario_dir": Path(config_path).parent})
         sim = Simulator.from_config(scenario)
 
         # 4. Warmup — suppress warnings, no metric collection

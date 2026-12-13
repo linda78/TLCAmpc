@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
 
 from drone_sim.domain.environment import EnvironmentObject, box, cylinder, fir, house, sphere
 
@@ -182,6 +182,39 @@ class EnvironmentFileConfig(BaseModel):
    room: RoomConfig | None = None
 
 
+def _build_environment_objects(configs: list[EnvironmentObjectConfig]) -> list[EnvironmentObject]:
+   """Give every object a unique id and build the domain objects, keeping the order.
+
+   An object without an id is called ``kind-N``, counted per kind and skipping names that are
+   already used.
+
+   :param configs: the objects in their final order
+   :return: one environment object per configuration
+   :raises ValueError: if two objects were given the same id
+   """
+   taken: set[str] = set()
+   for config in configs:
+      if config.id is None:
+         continue
+      if config.id in taken:
+         raise ValueError(f"Duplicate environment object id {config.id!r}")
+      taken.add(config.id)
+
+   numbers: dict[str, int] = {}
+   objects = []
+   for config in configs:
+      name = config.id
+      if name is None:
+         number = numbers.get(config.kind, 0)
+         while name is None or name in taken:
+            number += 1
+            name = f"{config.kind}-{number}"
+         numbers[config.kind] = number
+         taken.add(name)
+      objects.append(config.to_object(name))
+   return objects
+
+
 class ScenarioConfig(BaseModel):
    dt: float = 0.1
    physics: PhysicsSpec | list[PhysicsSpec]
@@ -199,6 +232,15 @@ class ScenarioConfig(BaseModel):
 
    drones: list[DroneConfig]
    obstacles: list[ObstacleConfig] = Field(default_factory=list)
+
+   # Environment objects written in the scenario, and a JSON file with more of them.
+   # The merged and named result is in ``environment_objects``. A relative file name is looked
+   # up next to the scenario file (pass ``context={"scenario_dir": ...}`` when validating) and
+   # then in configs/environments/.
+   environment: list[EnvironmentObjectConfig] = Field(default_factory=list)
+   environment_file: str | None = None
+
+   _environment_objects: list[EnvironmentObject] = PrivateAttr(default_factory=list)
 
    # Optional visualization bounds.
    room: RoomConfig | None = None
@@ -254,6 +296,27 @@ class ScenarioConfig(BaseModel):
    # through to both the MPC constraint and the GUI tube. Smaller tau =
    # faster growth (tau≈horizon/4 for visibly cone-shaped tubes).
    bof_growth_tau: float | None = None
+
+   @property
+   def environment_objects(self) -> list[EnvironmentObject]:
+      """Objects of ``environment_file`` followed by those of ``environment``, all with an id."""
+      return list(self._environment_objects)
+
+   @model_validator(mode="after")
+   def _build_environment(self, info: ValidationInfo) -> ScenarioConfig:
+      configs = list(self.environment)
+      if self.environment_file is not None:
+         # Imported here because environment_file imports the config classes of this module.
+         from drone_sim.domain.environment_file import load_environment_file
+
+         scenario_dir = (info.context or {}).get("scenario_dir")
+         try:
+            file_config = load_environment_file(self.environment_file, scenario_dir)
+         except FileNotFoundError as exc:
+            raise ValueError(str(exc)) from exc
+         configs = file_config.objects + configs
+      self._environment_objects = _build_environment_objects(configs)
+      return self
 
    @model_validator(mode="after")
    def _validate_bof(self) -> ScenarioConfig:

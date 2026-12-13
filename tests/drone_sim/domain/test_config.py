@@ -9,10 +9,15 @@ Tests Pydantic model validation for:
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 from pydantic import ValidationError
 
 from drone_sim.domain.config import (PhysicsSpec, ControllerSpec, DroneConfig, ObstacleConfig, RoomConfig, ScenarioConfig)
+from drone_sim.gui.direct_backend import DirectBackend
+from drone_sim.gui.replay_backend import ReplayBackend
 
 
 class TestPhysicsSpec:
@@ -436,3 +441,92 @@ class TestScenarioConfigBoF:
             drones=[self._drone()],
             bof_growth_tau=-1.0,
          )
+
+
+_BOX = {"kind": "box", "position": [0.0, 0.0], "size": [1.0, 1.0, 1.0]}
+_SPHERE = {"kind": "sphere", "position": [2.0, 0.0], "radius": 0.5}
+_SCENARIO = Path(__file__).resolve().parents[3] / "configs" / "narrow_gap" / "NarrowGapBaseline.json"
+
+
+def _scenario(**changes):
+   return {**json.loads(_SCENARIO.read_text(encoding="utf-8")), **changes}
+
+
+def _write_env(folder, name, objects):
+   folder.mkdir(parents=True, exist_ok=True)
+   path = folder / name
+   path.write_text(json.dumps({"objects": objects}), encoding="utf-8")
+   return path
+
+
+class TestScenarioEnvironment:
+   """Tests for the environment fields of ScenarioConfig."""
+
+   def test_scenario_without_environment_has_no_objects(self):
+      cfg = ScenarioConfig.model_validate(_scenario())
+      assert cfg.environment == []
+      assert cfg.environment_file is None
+      assert cfg.environment_objects == []
+
+   def test_inline_objects_are_built_in_order_with_names(self):
+      cfg = ScenarioConfig.model_validate(_scenario(environment=[_BOX, _SPHERE, _BOX]))
+      assert [o.id for o in cfg.environment_objects] == ["box-1", "sphere-1", "box-2"]
+      assert [o.kind for o in cfg.environment_objects] == ["box", "sphere", "box"]
+
+   def test_automatic_id_skips_a_given_one(self):
+      cfg = ScenarioConfig.model_validate(_scenario(environment=[_BOX, {**_BOX, "id": "box-1"}]))
+      assert [o.id for o in cfg.environment_objects] == ["box-2", "box-1"]
+
+   def test_duplicate_inline_id_is_an_error(self):
+      objects = [{**_BOX, "id": "a"}, {**_SPHERE, "id": "a"}]
+      with pytest.raises(ValidationError, match="Duplicate environment object id 'a'"):
+         ScenarioConfig.model_validate(_scenario(environment=objects))
+
+   def test_file_objects_come_first(self, tmp_path):
+      _write_env(tmp_path, "env.json", [_SPHERE])
+      cfg = ScenarioConfig.model_validate(
+         _scenario(environment_file="env.json", environment=[_BOX]), context={"scenario_dir": tmp_path}
+      )
+      assert [o.id for o in cfg.environment_objects] == ["sphere-1", "box-1"]
+      assert len(cfg.environment) == 1
+
+   def test_duplicate_id_between_file_and_inline_is_an_error(self, tmp_path):
+      path = _write_env(tmp_path, "env.json", [{**_SPHERE, "id": "a"}])
+      with pytest.raises(ValidationError, match="Duplicate"):
+         ScenarioConfig.model_validate(_scenario(environment_file=str(path), environment=[{**_BOX, "id": "a"}]))
+
+   def test_absolute_file_path_needs_no_context(self, tmp_path):
+      path = _write_env(tmp_path, "env.json", [_BOX])
+      cfg = ScenarioConfig.model_validate(_scenario(environment_file=str(path)))
+      assert [o.id for o in cfg.environment_objects] == ["box-1"]
+
+   def test_relative_file_without_context_is_not_found(self, tmp_path):
+      _write_env(tmp_path, "only_next_to_scenario.json", [_BOX])
+      with pytest.raises(ValidationError, match="not found"):
+         ScenarioConfig.model_validate(_scenario(environment_file="only_next_to_scenario.json"))
+
+   def test_bad_environment_file_is_a_validation_error(self, tmp_path):
+      path = _write_env(tmp_path, "env.json", [{**_BOX, "radus": 1.0}])
+      with pytest.raises(ValidationError, match="radus"):
+         ScenarioConfig.model_validate(_scenario(environment_file=str(path)))
+
+   def test_saved_copy_does_not_add_the_file_objects_twice(self, tmp_path):
+      _write_env(tmp_path, "env.json", [_SPHERE])
+      context = {"scenario_dir": tmp_path}
+      first = ScenarioConfig.model_validate(_scenario(environment_file="env.json", environment=[_BOX]), context=context)
+      second = ScenarioConfig.model_validate_json(first.model_dump_json(), context=context)
+      assert second.environment_objects == first.environment_objects
+
+   def test_environment_objects_returns_a_copy(self):
+      cfg = ScenarioConfig.model_validate(_scenario(environment=[_BOX]))
+      cfg.environment_objects.clear()
+      assert len(cfg.environment_objects) == 1
+
+   @pytest.mark.parametrize("backend_class", [DirectBackend, ReplayBackend])
+   def test_gui_backends_find_the_file_next_to_the_scenario(self, tmp_path, backend_class):
+      _write_env(tmp_path, "env.json", [_BOX])
+      scenario_path = tmp_path / "scenario.json"
+      scenario_path.write_text(json.dumps(_scenario(environment_file="env.json")), encoding="utf-8")
+      backend = backend_class()
+      backend.load_config(scenario_path)
+      assert [o.id for o in backend._cfg.environment_objects] == ["box-1"]

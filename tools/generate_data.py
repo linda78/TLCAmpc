@@ -76,7 +76,7 @@ def generate_date(args, configs_to_run, log):
       scenario_name = cfg_path.stem
       log.info("Processing %s …", cfg_path)
       try:
-         cfg = ScenarioConfig.model_validate_json(cfg_path.read_text())
+         cfg = ScenarioConfig.model_validate_json(cfg_path.read_text(), context={"scenario_dir": cfg_path.parent})
          n = generator.run_scenario(cfg, args.steps, args.output_dir, scenario_name)
          total_windows += n
       except Exception as exc:  # noqa: BLE001
@@ -163,7 +163,7 @@ def main() -> None:
       scenario_name = cfg_path.stem
       log.info("Processing %s …", cfg_path)
       try:
-         cfg = ScenarioConfig.model_validate_json(cfg_path.read_text())
+         cfg = ScenarioConfig.model_validate_json(cfg_path.read_text(), context={"scenario_dir": cfg_path.parent})
          n = generator.run_scenario(cfg, args.steps, args.output_dir, scenario_name)
          total_windows += n
       except Exception as exc:  # noqa: BLE001
