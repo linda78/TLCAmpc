@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from drone_sim.domain.config import EnvironmentObjectConfig
+from drone_sim.domain.config import EnvironmentObjectConfig, ScenarioConfig
 from drone_sim.domain.environment import box, cylinder, fir, house, sphere
 from drone_sim.domain.environment_file import (
     ENVIRONMENT_DIR,
@@ -313,3 +314,28 @@ def test_load_uses_the_lookup_order(tmp_path: Path) -> None:
     _write(tmp_path / "lib", "env.json", {"objects": [_with("box", id="from-library")]})
     loaded = load_environment_file("env.json", tmp_path / "scenario", tmp_path / "lib")
     assert loaded.objects[0].id == "from-scenario"
+
+
+_EXAMPLES = {
+    "five_kinds.json": {"house": 1, "cylinder": 1, "fir": 1, "sphere": 1, "box": 1},
+    "fir_forest.json": {"fir": 8},
+    "city_block.json": {"house": 6, "cylinder": 1},
+}
+
+
+@pytest.mark.parametrize("name", list(_EXAMPLES))
+def test_example_environment_file(name: str) -> None:
+    scenario = ScenarioConfig.model_validate(
+        {
+            "physics": {"type": "linear_kinematics"},
+            "controller": {"type": "mpc_agent"},
+            "drones": [],
+            "environment_file": name,
+        }
+    )
+    objects = scenario.environment_objects
+    assert Counter(o.kind for o in objects) == _EXAMPLES[name]
+    boxes = [o.bounding_box(scenario.environment_floor_z) for o in objects]
+    for i, (low_a, high_a) in enumerate(boxes):
+        for low_b, high_b in boxes[i + 1 :]:
+            assert any(high_a <= low_b) or any(high_b <= low_a), "example objects overlap"

@@ -377,6 +377,8 @@ classDiagram
 | `Drone` | Core entity: state `x = [x, y, z, vx, vy, vz]`, physics, controller, route, safety-zone parameters. `v_max` and `bounds()` delegate to the physics model |
 | `Route` | Manages waypoints and target positions for navigation |
 | `ScenarioConfig` | Pydantic model of a JSON scenario file (see "Configuration") |
+| `EnvironmentObjectConfig` / `EnvironmentFileConfig` | One environment object as written in JSON; the content of an environment file |
+| `find_environment_file` / `load_environment_file` | Find, read and check an environment file (`environment_file.py`) |
 | `DroneConfig` | Per-drone configuration (start, target, safety zone, colors, ...) |
 | `ObstacleConfig` / `RoomConfig` | Axis-aligned obstacle boxes; axis-aligned room box |
 | `registry` | Factory pattern: physics, controllers and coordinators are registered by name with `@register_*` and created from `{"type", "params"}` specs |
@@ -652,6 +654,7 @@ Checked-in scenario folders:
 | `bof/` | BoF provider (`bof_enabled`), central and distributed |
 | `fixed_baselin_bug/`, `romm_constraint_bug/` | Reproductions of past bugs; borderline on purpose, do not "fix" them. `romm_constraint_bug/10DronesSlightlyInTheWall.json` uses the unregistered names `adaptive_mpc_central` / `adaptive_mpc_agent` and does not load |
 | `franck/` | Corner scenario for Franck's experiments |
+| `environments/` | Environment files (objects only, not scenarios): `five_kinds.json`, `fir_forest.json`, `city_block.json` |
 
 Local folders ignored by git (not part of the repository): `fnn/`, `franck_intersection/`, `perception/`, `videoprediction/`.
 
@@ -674,6 +677,8 @@ Local folders ignored by git (not part of the repository): `fnn/`, `franck_inter
 | `drones` | **yes** | — | List of `DroneConfig` |
 | `obstacles` | no | `[]` | Boxes `{"center": [x,y,z], "half_extents": [hx,hy,hz]}` |
 | `room` | no | derived | `{"min": [x,y,z], "max": [x,y,z]}` |
+| `environment` | no | `[]` | Environment objects written inline (see "Environment objects") |
+| `environment_file` | no | `null` | JSON file with environment objects (see "Environment objects") |
 | `comm_radius` | no | `null` | Neighbor radius for distributed coordinators; `null` = all-to-all |
 | `lstm_model_path` | for `lstm` mode | `null` | Path to the LSTM checkpoint (`.pt`); creates the LSTM provider |
 | `lstm_look_ahead` | no | `null` | Look-ahead index for σ extraction (marked deprecated in the simulator) |
@@ -744,6 +749,47 @@ Local folders ignored by git (not part of the repository): `fnn/`, `franck_inter
 | `terminal_constraint_obstacles` | `false` | `false` | `false` | `false` | `false` |
 
 The SLSQP settings of the local solvers (`max_iter` 50, `f_tol` 1e-4, `symmetry_break_eps` 0.05) are fixed in `LocalMPCSolver` and not exposed as coordinator parameters.
+
+### Environment objects (`environment`, `environment_file`)
+
+Houses, towers, fir trees and blocks. The simulator and the renderer do **not** use them yet; they are read, checked and available as `ScenarioConfig.environment_objects`.
+
+An environment file holds only objects and, optionally, a room:
+
+```json
+{
+  "room": {"min": [-10, -10, 0], "max": [10, 10, 10]},
+  "objects": [
+    {"id": "fir-1", "kind": "fir", "position": [1.0, -2.0], "radius": 1.2, "height": 5.0},
+    {"kind": "house", "position": [-4.0, 0.0], "size": [6.0, 4.0, 5.0], "yaw_deg": 90}
+  ]
+}
+```
+
+A relative `environment_file` is looked up next to the scenario file, then in `configs/environments/`. An absolute path is used as it is. In code, pass the scenario folder with `ScenarioConfig.model_validate(data, context={"scenario_dir": folder})`. File objects come first, inline objects after.
+
+Units are metres and degrees, z points up.
+
+| Field | Required | Default | Meaning |
+|-------|----------|---------|---------|
+| `kind` | **yes** | — | `box`, `house`, `cylinder`, `sphere` or `fir` (a tower is a `cylinder`) |
+| `position` | **yes** | — | `[x, y]`, centre of the footprint |
+| `id` | no | `kind-N` | Name; duplicate ids are an error |
+| `z` | no | `0` | Height of the lowest point above the floor, at least 0 |
+| `size` | `box`, `house` | — | Full side lengths `[x, y, z]` |
+| `yaw_deg` | no | `0` | 0, 90, 180 or 270; no effect on round kinds |
+| `radius` | `cylinder`, `sphere`, `fir` | — | Radius; for a fir the radius of the crown |
+| `height` | `cylinder`, `fir` | — | Full height; for a fir trunk plus crown |
+| `trunk_radius` | no (`fir`) | `radius / 6` | Must be smaller than `radius` |
+| `trunk_height` | no (`fir`) | `0.2 * height` | Must be smaller than `height` |
+
+Other field names are errors. Sizes must be finite and greater than 0.
+
+Checks on the scenario:
+
+- The floor is `room.min[2]` of the scenario or, without one, of the file; without any room it is 0. Object `z` is measured from this floor, drone positions are world coordinates.
+- With a room (scenario first, else file), every object must lie inside it. The file's room is only used for this check and the floor.
+- No drone start or target may lie inside an object. Only the centre point is tested, not radius or safety zone. Waypoints and `obstacles` are not checked.
 
 ### Minimal example
 

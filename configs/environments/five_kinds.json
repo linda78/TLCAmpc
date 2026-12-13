@@ -1,0 +1,10 @@
+{
+  "room": {"min": [-8, -8, 0], "max": [8, 8, 8]},
+  "objects": [
+    {"id": "house-1", "kind": "house", "position": [-4.0, 0.0], "size": [6.0, 4.0, 5.0], "yaw_deg": 90},
+    {"id": "tower-1", "kind": "cylinder", "position": [3.0, 3.0], "radius": 0.6, "height": 6.0},
+    {"id": "fir-1", "kind": "fir", "position": [1.0, -2.0], "radius": 1.2, "height": 5.0, "trunk_radius": 0.2, "trunk_height": 1.0},
+    {"id": "ball-1", "kind": "sphere", "position": [0.0, 4.0], "radius": 0.8, "z": 3.0},
+    {"id": "wall-1", "kind": "box", "position": [-1.0, 1.0], "size": [0.3, 5.0, 2.0]}
+  ]
+}

@@ -40,7 +40,7 @@ def _build_parser() -> argparse.ArgumentParser:
    p.add_argument("--steps", type=int, default=500, metavar="N", help="Number of simulation steps to run per scenario.", )
    p.add_argument("--sigma-obs", type=float, default=0.01, metavar="SIGMA", help="Observation noise standard deviation applied to history windows.", )
    p.add_argument("--seed", type=int, default=42, metavar="SEED", help="Random seed for reproducible noise generation.", )
-   p.add_argument("--exclude-dirs", nargs="*", default=["bof_tests", "fixed_baselin_bug", "romm_constraint_bug"], metavar="DIR_NAME",
+   p.add_argument("--exclude-dirs", nargs="*", default=["bof_tests", "environments", "fixed_baselin_bug", "romm_constraint_bug"], metavar="DIR_NAME",
          help="Subdirectory names to skip when scanning for configs.", )
    return p
 
