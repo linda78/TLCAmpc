@@ -380,6 +380,10 @@ classDiagram
 | `DroneConfig` | Per-drone configuration (start, target, safety zone, colors, ...) |
 | `ObstacleConfig` / `RoomConfig` | Axis-aligned obstacle boxes; axis-aligned room box |
 | `registry` | Factory pattern: physics, controllers and coordinators are registered by name with `@register_*` and created from `{"type", "params"}` specs |
+| `Box` / `Cylinder` / `Sphere` / `Cone` | Shapes of environment objects (`environment.py`): frozen, sizes only; cylinder and cone stand along z |
+| `Part` / `EnvironmentObject` | A shape placed in an object; an object has an id, kind, footpoint, parts and height `z` above the floor. `world_parts(floor_z=...)` and `bounding_box(floor_z=...)` give world coordinates; `floor_z` has no default (normally `room.min[2]`) |
+| Builders (`environment.py`) | `box`, `cylinder`, `sphere`, `fir`, `house`, `composite`; every builder takes `yaw_deg` in 90° steps; it turns `box`, `house` and `composite` and is only checked for the round kinds (`cylinder`, `sphere`, `fir`), so the loader can pass it to every kind |
+| `solver_primitives` | Simplified shapes for the solver: system `"A"` gives `(center, half_extents)` boxes (a cone becomes stacked slices), system `"B"` gives the parts in world coordinates, system `"hybrid"` (the T1.1 decision) gives boxes as `(center, half_extents)` and round parts as `Part`. In `"A"` and `"hybrid"` stacked boxes with the same footprint are merged (a house is one box). Not yet used by the simulator or the scenario file |
 
 ### 2. Physics Layer (`physics/`)
 
