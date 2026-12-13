@@ -215,6 +215,36 @@ def _build_environment_objects(configs: list[EnvironmentObjectConfig]) -> list[E
    return objects
 
 
+# Rounding allowance when testing whether an object fits into the room, in metres.
+_ROOM_TOLERANCE = 1e-9
+
+
+def _check_environment(objects: list[EnvironmentObject], room: RoomConfig | None, floor_z: float, drones: list[DroneConfig]) -> None:
+   """Check that the objects fit into the room and leave the drones' start and target free.
+
+   Only the drone centre is tested, not its radius or safety zone.
+
+   :param objects: the environment objects
+   :param room: room they have to lie in, or None to skip this check
+   :param floor_z: height of the floor in metres
+   :param drones: drones of the scenario
+   :raises ValueError: for the first object outside the room or the first blocked point
+   """
+   for obj in objects:
+      if room is not None:
+         low, high = obj.bounding_box(floor_z=floor_z)
+         for axis, name in enumerate("xyz"):
+            if low[axis] < room.min[axis] - _ROOM_TOLERANCE or high[axis] > room.max[axis] + _ROOM_TOLERANCE:
+               raise ValueError(
+                  f"Environment object {obj.id!r} is outside the room in {name}: it reaches from "
+                  f"{low[axis]:g} to {high[axis]:g}, the room from {room.min[axis]:g} to {room.max[axis]:g}"
+               )
+      for drone in drones:
+         for label, point in (("start", drone.start), ("target", drone.target)):
+            if obj.contains(point, floor_z=floor_z):
+               raise ValueError(f"The {label} of drone {drone.drone_id!r} is inside environment object {obj.id!r}")
+
+
 class ScenarioConfig(BaseModel):
    dt: float = 0.1
    physics: PhysicsSpec | list[PhysicsSpec]
@@ -241,6 +271,7 @@ class ScenarioConfig(BaseModel):
    environment_file: str | None = None
 
    _environment_objects: list[EnvironmentObject] = PrivateAttr(default_factory=list)
+   _environment_floor_z: float = PrivateAttr(default=0.0)
 
    # Optional visualization bounds.
    room: RoomConfig | None = None
@@ -302,9 +333,16 @@ class ScenarioConfig(BaseModel):
       """Objects of ``environment_file`` followed by those of ``environment``, all with an id."""
       return list(self._environment_objects)
 
+   @property
+   def environment_floor_z(self) -> float:
+      """Height the environment objects stand on: ``room.min`` in z of the scenario or, without
+      one, of the environment file; 0 without any room."""
+      return self._environment_floor_z
+
    @model_validator(mode="after")
    def _build_environment(self, info: ValidationInfo) -> ScenarioConfig:
       configs = list(self.environment)
+      room = self.room
       if self.environment_file is not None:
          # Imported here because environment_file imports the config classes of this module.
          from drone_sim.domain.environment_file import load_environment_file
@@ -315,7 +353,11 @@ class ScenarioConfig(BaseModel):
          except FileNotFoundError as exc:
             raise ValueError(str(exc)) from exc
          configs = file_config.objects + configs
+         if room is None:
+            room = file_config.room
       self._environment_objects = _build_environment_objects(configs)
+      self._environment_floor_z = room.min[2] if room is not None else 0.0
+      _check_environment(self._environment_objects, room, self._environment_floor_z, self.drones)
       return self
 
    @model_validator(mode="after")

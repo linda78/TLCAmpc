@@ -134,6 +134,23 @@ class Part:
       shape_half_sizes(self.shape)
 
 
+def _part_contains(part: Part, point: Sequence[float]) -> bool:
+   """Whether a point lies inside or on a part whose centre is in the same frame as the point."""
+   dx, dy, dz = (float(p) - c for p, c in zip(point, part.center, strict=True))
+   shape = part.shape
+   if isinstance(shape, Box):
+      return all(abs(d) <= s / 2 for d, s in zip((dx, dy, dz), shape.size, strict=True))
+   if isinstance(shape, Sphere):
+      return math.hypot(dx, dy, dz) <= shape.radius
+   if abs(dz) > shape.height / 2:
+      return False
+   if isinstance(shape, Cylinder):
+      return math.hypot(dx, dy) <= shape.radius
+   # Cone: the radius shrinks from the base to zero at the apex.
+   height_above_base = dz + shape.height / 2
+   return math.hypot(dx, dy) <= shape.radius * (1 - height_above_base / shape.height)
+
+
 @dataclass(frozen=True)
 class EnvironmentObject:
    """An object of the environment, made of one or more parts.
@@ -176,6 +193,14 @@ class EnvironmentObject:
          replace(p, center=(fx + p.center[0], fy + p.center[1], floor_z + self.z + p.center[2]))
          for p in self.parts
       ]
+
+   def contains(self, point: Sequence[float], *, floor_z: float) -> bool:
+      """Whether a point lies inside the object or on its surface (exact shapes).
+
+      :param point: (x, y, z) in world coordinates, metres
+      :param floor_z: height of the floor in metres, normally ``room.min[2]``
+      """
+      return any(_part_contains(part, point) for part in self.world_parts(floor_z=floor_z))
 
    def bounding_box(self, *, floor_z: float) -> tuple[np.ndarray, np.ndarray]:
       """Smallest axis-aligned box around all parts in world coordinates.

@@ -530,3 +530,70 @@ class TestScenarioEnvironment:
       backend = backend_class()
       backend.load_config(scenario_path)
       assert [o.id for o in backend._cfg.environment_objects] == ["box-1"]
+
+
+_ROOM = {"min": [-5.0, -5.0, -5.0], "max": [5.0, 5.0, 5.0]}
+
+
+def _box_around(point, floor_z=-5.0):
+   """A 1 m box in an environment file or scenario with the point at its centre."""
+   return {"kind": "box", "position": [point[0], point[1]], "size": [1.0, 1.0, 1.0], "z": point[2] - floor_z - 0.5}
+
+
+class TestScenarioEnvironmentChecks:
+   """Objects must lie inside the room and leave the drones' start and target free."""
+
+   def test_object_touching_the_walls_is_inside(self):
+      wall = {"kind": "box", "position": [0.0, 0.0], "size": [10.0, 1.0, 10.0]}
+      cfg = ScenarioConfig.model_validate(_scenario(room=_ROOM, environment=[wall]))
+      assert len(cfg.environment_objects) == 1
+
+   @pytest.mark.parametrize("changes, axis", [
+      ({"position": [4.6, 0.0]}, "in x"),
+      ({"position": [0.0, -4.6]}, "in y"),
+      ({"z": 9.5}, "in z"),
+   ])
+   def test_object_outside_the_room_is_an_error(self, changes, axis):
+      with pytest.raises(ValidationError, match=f"'box-1' is outside the room {axis}"):
+         ScenarioConfig.model_validate(_scenario(room=_ROOM, environment=[{**_BOX, **changes}]))
+
+   def test_without_any_room_there_is_no_room_check(self):
+      cfg = ScenarioConfig.model_validate(_scenario(room=None, environment=[{**_BOX, "position": [100.0, 0.0]}]))
+      assert cfg.environment_floor_z == 0.0
+
+   def test_floor_is_the_bottom_of_the_room(self):
+      cfg = ScenarioConfig.model_validate(_scenario(room=_ROOM, environment=[_BOX]))
+      assert cfg.environment_floor_z == -5.0
+
+   def test_room_of_the_file_is_used_when_the_scenario_has_none(self, tmp_path):
+      path = tmp_path / "env.json"
+      path.write_text(json.dumps({"room": {"min": [-1.0, -1.0, 0.0], "max": [1.0, 1.0, 1.0]},
+                                  "objects": [{**_BOX, "position": [3.0, 0.0]}]}), encoding="utf-8")
+      with pytest.raises(ValidationError, match="outside the room"):
+         ScenarioConfig.model_validate(_scenario(room=None, environment_file=str(path)))
+
+   def test_room_of_the_scenario_wins_over_the_file(self, tmp_path):
+      path = tmp_path / "env.json"
+      path.write_text(json.dumps({"room": {"min": [-1.0, -1.0, 0.0], "max": [1.0, 1.0, 1.0]},
+                                  "objects": [{**_BOX, "position": [3.0, 0.0]}]}), encoding="utf-8")
+      cfg = ScenarioConfig.model_validate(_scenario(room=_ROOM, environment_file=str(path)))
+      assert cfg.environment_floor_z == -5.0
+      assert cfg.room.max == [5.0, 5.0, 5.0]
+
+   @pytest.mark.parametrize("label", ["start", "target"])
+   @pytest.mark.parametrize("index", [0, 1])
+   def test_object_on_a_start_or_target_is_an_error(self, label, index):
+      drone = _scenario()["drones"][index]
+      with pytest.raises(ValidationError, match=f"The {label} of drone '{drone['drone_id']}' is inside"):
+         ScenarioConfig.model_validate(_scenario(room=_ROOM, environment=[_box_around(drone[label])]))
+
+   def test_object_from_the_file_is_checked_too(self, tmp_path):
+      path = _write_env(tmp_path, "env.json", [_box_around(_scenario()["drones"][0]["start"])])
+      with pytest.raises(ValidationError, match="is inside environment object"):
+         ScenarioConfig.model_validate(_scenario(room=_ROOM, environment_file=str(path)))
+
+   def test_old_obstacles_are_not_checked(self):
+      start = _scenario()["drones"][0]["start"]
+      obstacle = {"center": start, "half_extents": [1.0, 1.0, 1.0]}
+      cfg = ScenarioConfig.model_validate(_scenario(obstacles=[obstacle]))
+      assert len(cfg.obstacles) == 1
