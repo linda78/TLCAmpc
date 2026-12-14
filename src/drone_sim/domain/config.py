@@ -1,10 +1,31 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationInfo, model_validator
+
+from drone_sim.domain.environment import EnvironmentObject, box, cylinder, fir, house, sphere
 
 ColorValue = str | list[float]
+
+# Numbers in environment files: finite, and for sizes also greater than 0.
+_Finite = Annotated[float, Field(allow_inf_nan=False)]
+_Positive = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+
+EnvironmentKind = Literal["box", "house", "cylinder", "sphere", "fir"]
+
+# Size fields each kind needs, and the ones it may have in addition.
+_REQUIRED_SIZE_FIELDS: dict[str, frozenset[str]] = {
+   "box": frozenset({"size"}),
+   "house": frozenset({"size"}),
+   "cylinder": frozenset({"radius", "height"}),
+   "sphere": frozenset({"radius"}),
+   "fir": frozenset({"radius", "height"}),
+}
+_OPTIONAL_SIZE_FIELDS: dict[str, frozenset[str]] = {
+   "fir": frozenset({"trunk_radius", "trunk_height"}),
+}
+_SIZE_FIELDS = ("size", "radius", "height", "trunk_radius", "trunk_height")
 
 
 class PhysicsSpec(BaseModel):
@@ -78,6 +99,152 @@ class RoomConfig(BaseModel):
    max: list[float] = Field(..., min_length=3, max_length=3)
 
 
+class EnvironmentObjectConfig(BaseModel):
+   """One object of the environment as written in a scenario or environment file.
+
+   The fields depend on ``kind``: box and house need ``size``; cylinder needs ``radius`` and
+   ``height``; sphere needs ``radius``; fir needs ``radius`` and ``height`` and may have
+   ``trunk_radius`` and ``trunk_height``. A field that does not belong to the kind is an error,
+   and so is a field name this class does not know (for example a typo).
+
+   Units are metres and degrees. ``position`` is the centre of the footprint and ``z`` the height
+   of the lowest point above the floor. ``yaw_deg`` turns box and house in 90 degree steps and
+   has no effect on the round kinds. The ``id`` may be omitted; the scenario gives it a name.
+   """
+
+   model_config = ConfigDict(extra="forbid")
+
+   id: str | None = None
+   kind: EnvironmentKind
+   position: list[_Finite] = Field(..., min_length=2, max_length=2)
+   z: float = Field(0.0, ge=0, allow_inf_nan=False)
+   size: list[_Positive] | None = Field(None, min_length=3, max_length=3)
+   yaw_deg: Literal[0, 90, 180, 270] = 0
+   radius: _Positive | None = None
+   height: _Positive | None = None
+   trunk_radius: _Positive | None = None
+   trunk_height: _Positive | None = None
+
+   @model_validator(mode="after")
+   def _validate_fields_for_kind(self) -> EnvironmentObjectConfig:
+      label = f"{self.kind} {self.id!r}" if self.id is not None else self.kind
+      given = {name for name in _SIZE_FIELDS if getattr(self, name) is not None}
+      required = _REQUIRED_SIZE_FIELDS[self.kind]
+      missing = required - given
+      if missing:
+         raise ValueError(f"{label} needs {sorted(missing)}")
+      unused = given - required - _OPTIONAL_SIZE_FIELDS.get(self.kind, frozenset())
+      if unused:
+         raise ValueError(f"{label} does not use {sorted(unused)}")
+      return self
+
+   @model_validator(mode="after")
+   def _validate_domain_rules(self) -> EnvironmentObjectConfig:
+      # Building the object once makes the rules of the domain builders errors at load time.
+      self._build(self.id if self.id is not None else self.kind)
+      return self
+
+   def to_object(self, object_id: str | None = None) -> EnvironmentObject:
+      """Build the domain object described by this configuration.
+
+      :param object_id: name for the object; defaults to ``id`` of the configuration
+      :return: the environment object, standing at ``position`` with its lowest point at ``z``
+      :raises ValueError: if neither ``object_id`` nor ``id`` is set
+      """
+      name = object_id if object_id is not None else self.id
+      if name is None:
+         raise ValueError(f"{self.kind} has no id; pass object_id")
+      return self._build(name)
+
+   def _build(self, name: str) -> EnvironmentObject:
+      if self.kind == "box":
+         return box(name, self.position, self.size, self.z, self.yaw_deg)  # type: ignore[arg-type]
+      if self.kind == "house":
+         return house(name, self.position, self.size, self.z, self.yaw_deg)  # type: ignore[arg-type]
+      if self.kind == "cylinder":
+         return cylinder(name, self.position, self.radius, self.height, self.z)  # type: ignore[arg-type]
+      if self.kind == "sphere":
+         return sphere(name, self.position, self.radius, self.z)  # type: ignore[arg-type]
+      return fir(
+         name, self.position, self.radius, self.height, self.trunk_radius, self.trunk_height, self.z  # type: ignore[arg-type]
+      )
+
+
+class EnvironmentFileConfig(BaseModel):
+   """Content of an environment file: a list of objects and optionally the room they stand in.
+
+   Unknown top-level fields are errors, like in the objects.
+   """
+
+   model_config = ConfigDict(extra="forbid")
+
+   objects: list[EnvironmentObjectConfig] = Field(default_factory=list)
+   room: RoomConfig | None = None
+
+
+def _build_environment_objects(configs: list[EnvironmentObjectConfig]) -> list[EnvironmentObject]:
+   """Give every object a unique id and build the domain objects, keeping the order.
+
+   An object without an id is called ``kind-N``, counted per kind and skipping names that are
+   already used.
+
+   :param configs: the objects in their final order
+   :return: one environment object per configuration
+   :raises ValueError: if two objects were given the same id
+   """
+   taken: set[str] = set()
+   for config in configs:
+      if config.id is None:
+         continue
+      if config.id in taken:
+         raise ValueError(f"Duplicate environment object id {config.id!r}")
+      taken.add(config.id)
+
+   numbers: dict[str, int] = {}
+   objects = []
+   for config in configs:
+      name = config.id
+      if name is None:
+         number = numbers.get(config.kind, 0)
+         while name is None or name in taken:
+            number += 1
+            name = f"{config.kind}-{number}"
+         numbers[config.kind] = number
+         taken.add(name)
+      objects.append(config.to_object(name))
+   return objects
+
+
+# Rounding allowance when testing whether an object fits into the room, in metres.
+_ROOM_TOLERANCE = 1e-9
+
+
+def _check_environment(objects: list[EnvironmentObject], room: RoomConfig | None, floor_z: float, drones: list[DroneConfig]) -> None:
+   """Check that the objects fit into the room and leave the drones' start and target free.
+
+   Only the drone centre is tested, not its radius or safety zone.
+
+   :param objects: the environment objects
+   :param room: room they have to lie in, or None to skip this check
+   :param floor_z: height of the floor in metres
+   :param drones: drones of the scenario
+   :raises ValueError: for the first object outside the room or the first blocked point
+   """
+   for obj in objects:
+      if room is not None:
+         low, high = obj.bounding_box(floor_z=floor_z)
+         for axis, name in enumerate("xyz"):
+            if low[axis] < room.min[axis] - _ROOM_TOLERANCE or high[axis] > room.max[axis] + _ROOM_TOLERANCE:
+               raise ValueError(
+                  f"Environment object {obj.id!r} is outside the room in {name}: it reaches from "
+                  f"{low[axis]:g} to {high[axis]:g}, the room from {room.min[axis]:g} to {room.max[axis]:g}"
+               )
+      for drone in drones:
+         for label, point in (("start", drone.start), ("target", drone.target)):
+            if obj.contains(point, floor_z=floor_z):
+               raise ValueError(f"The {label} of drone {drone.drone_id!r} is inside environment object {obj.id!r}")
+
+
 class ScenarioConfig(BaseModel):
    dt: float = 0.1
    physics: PhysicsSpec | list[PhysicsSpec]
@@ -95,6 +262,16 @@ class ScenarioConfig(BaseModel):
 
    drones: list[DroneConfig]
    obstacles: list[ObstacleConfig] = Field(default_factory=list)
+
+   # Environment objects written in the scenario, and a JSON file with more of them.
+   # The merged and named result is in ``environment_objects``. A relative file name is looked
+   # up next to the scenario file (pass ``context={"scenario_dir": ...}`` when validating) and
+   # then in configs/environments/.
+   environment: list[EnvironmentObjectConfig] = Field(default_factory=list)
+   environment_file: str | None = None
+
+   _environment_objects: list[EnvironmentObject] = PrivateAttr(default_factory=list)
+   _environment_floor_z: float = PrivateAttr(default=0.0)
 
    # Optional visualization bounds.
    room: RoomConfig | None = None
@@ -150,6 +327,38 @@ class ScenarioConfig(BaseModel):
    # through to both the MPC constraint and the GUI tube. Smaller tau =
    # faster growth (tau≈horizon/4 for visibly cone-shaped tubes).
    bof_growth_tau: float | None = None
+
+   @property
+   def environment_objects(self) -> list[EnvironmentObject]:
+      """Objects of ``environment_file`` followed by those of ``environment``, all with an id."""
+      return list(self._environment_objects)
+
+   @property
+   def environment_floor_z(self) -> float:
+      """Height the environment objects stand on: ``room.min`` in z of the scenario or, without
+      one, of the environment file; 0 without any room."""
+      return self._environment_floor_z
+
+   @model_validator(mode="after")
+   def _build_environment(self, info: ValidationInfo) -> ScenarioConfig:
+      configs = list(self.environment)
+      room = self.room
+      if self.environment_file is not None:
+         # Imported here because environment_file imports the config classes of this module.
+         from drone_sim.domain.environment_file import load_environment_file
+
+         scenario_dir = (info.context or {}).get("scenario_dir")
+         try:
+            file_config = load_environment_file(self.environment_file, scenario_dir)
+         except FileNotFoundError as exc:
+            raise ValueError(str(exc)) from exc
+         configs = file_config.objects + configs
+         if room is None:
+            room = file_config.room
+      self._environment_objects = _build_environment_objects(configs)
+      self._environment_floor_z = room.min[2] if room is not None else 0.0
+      _check_environment(self._environment_objects, room, self._environment_floor_z, self.drones)
+      return self
 
    @model_validator(mode="after")
    def _validate_bof(self) -> ScenarioConfig:

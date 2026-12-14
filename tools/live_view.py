@@ -63,7 +63,7 @@ def _create_scenario(config_path: str | Path | None, params: dict[str, str] | No
       if not isinstance(cfg_json, dict):
          raise TypeError(f"Config must decode to a JSON object/dict, got {type(cfg_json).__name__}")
 
-      scenario = ScenarioConfig.model_validate(cfg_json)
+      scenario = ScenarioConfig.model_validate(cfg_json, context={"scenario_dir": Path(config_path).parent})
 
    for param in params:
       print(f"{param}: {params[param]}")

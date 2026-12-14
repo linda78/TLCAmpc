@@ -676,3 +676,41 @@ def test_system_a_one_slice_cone_is_base_box() -> None:
 def test_system_a_turned_house_box() -> None:
    (_, half), = solver_primitives(house("h", (0.0, 0.0), (6.0, 4.0, 5.0), yaw_deg=90), "A", floor_z=0.0)
    np.testing.assert_allclose(half, [2.0, 3.0, 2.5])
+
+
+_CONTAINS_CASES = [
+   # box with full size (2, 4, 6) on the floor
+   (box("b", (0.0, 0.0), (2.0, 4.0, 6.0)), (0.0, 0.0, 3.0), True),
+   (box("b", (0.0, 0.0), (2.0, 4.0, 6.0)), (1.0, 2.0, 6.0), True),
+   (box("b", (0.0, 0.0), (2.0, 4.0, 6.0)), (1.01, 0.0, 3.0), False),
+   (box("b", (0.0, 0.0), (2.0, 4.0, 6.0)), (0.0, 2.01, 3.0), False),
+   (box("b", (0.0, 0.0), (2.0, 4.0, 6.0)), (0.0, 0.0, 6.01), False),
+   # sphere with radius 1 on the floor, centre at z = 1
+   (sphere("s", (0.0, 0.0), 1.0), (0.0, 0.0, 1.0), True),
+   (sphere("s", (0.0, 0.0), 1.0), (1.0, 0.0, 1.0), True),
+   # in the corner of the bounding box, but outside the sphere
+   (sphere("s", (0.0, 0.0), 1.0), (0.7, 0.7, 1.7), False),
+   # cylinder with radius 1 and height 2
+   (cylinder("c", (0.0, 0.0), 1.0, 2.0), (0.0, 1.0, 2.0), True),
+   (cylinder("c", (0.0, 0.0), 1.0, 2.0), (0.8, 0.8, 1.0), False),
+   (cylinder("c", (0.0, 0.0), 1.0, 2.0), (0.0, 0.0, 2.01), False),
+   # fir: trunk radius 0.2 up to z = 1, crown from radius 1.2 at z = 1 to the apex at z = 5
+   (fir("f", (0.0, 0.0), 1.2, 5.0), (0.0, 0.0, 0.5), True),
+   (fir("f", (0.0, 0.0), 1.2, 5.0), (0.5, 0.0, 0.5), False),
+   (fir("f", (0.0, 0.0), 1.2, 5.0), (0.59, 0.0, 3.0), True),
+   (fir("f", (0.0, 0.0), 1.2, 5.0), (0.61, 0.0, 3.0), False),
+   (fir("f", (0.0, 0.0), 1.2, 5.0), (0.0, 0.0, 5.0), True),
+   (fir("f", (0.0, 0.0), 1.2, 5.0), (0.0, 0.0, 5.01), False),
+]
+
+
+@pytest.mark.parametrize("obj, point, inside", _CONTAINS_CASES)
+def test_contains_uses_the_exact_shapes(obj: EnvironmentObject, point: tuple[float, ...], inside: bool) -> None:
+   assert obj.contains(point, floor_z=0.0) is inside
+
+
+def test_contains_uses_footpoint_floor_and_z() -> None:
+   obj = box("b", (10.0, -10.0), (1.0, 1.0, 1.0), z=2.0)
+   assert obj.contains((10.0, -10.0, 4.5), floor_z=2.0)
+   assert not obj.contains((10.0, -10.0, 3.5), floor_z=2.0)
+   assert not obj.contains((0.0, 0.0, 4.5), floor_z=2.0)

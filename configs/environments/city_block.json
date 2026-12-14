@@ -1,0 +1,12 @@
+{
+  "room": {"min": [-10, -10, 0], "max": [10, 10, 10]},
+  "objects": [
+    {"kind": "house", "position": [-6.0, -5.0], "size": [4.0, 3.0, 4.0]},
+    {"kind": "house", "position": [0.0, -5.0], "size": [4.0, 3.0, 5.0], "yaw_deg": 90},
+    {"kind": "house", "position": [6.0, -5.0], "size": [4.0, 3.0, 3.0]},
+    {"kind": "house", "position": [-6.0, 5.0], "size": [4.0, 3.0, 3.5]},
+    {"kind": "house", "position": [0.0, 5.0], "size": [4.0, 3.0, 4.5], "yaw_deg": 90},
+    {"kind": "house", "position": [6.0, 5.0], "size": [4.0, 3.0, 5.0]},
+    {"id": "tower-1", "kind": "cylinder", "position": [0.0, 0.0], "radius": 0.8, "height": 8.0}
+  ]
+}

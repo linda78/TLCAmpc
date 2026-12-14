@@ -65,7 +65,7 @@ def record_run(config_path: str | Path, *, steps: int, out_csv: str | Path, seed
    if not isinstance(cfg, dict):
       raise TypeError(f"Config must decode to a JSON object/dict, got {type(cfg).__name__}")
 
-   scenario = ScenarioConfig.model_validate(cfg)
+   scenario = ScenarioConfig.model_validate(cfg, context={"scenario_dir": Path(config_path).parent})
    sim = Simulator.from_config(scenario)
 
    out_path = Path(out_csv)

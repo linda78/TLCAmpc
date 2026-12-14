@@ -8,6 +8,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ### Added
 - Domain model for environment objects (`domain/environment.py`): box, cylinder, sphere and cone shapes, builders for box, cylinder, sphere, fir, house and composite objects, and `solver_primitives` (system `A`: stacked boxes, `B`: exact shapes, `hybrid`: boxes plus exact round shapes; stacked boxes of the same footprint are merged; `floor_z` must be given). Not yet used by the simulator or the scenario file.
+- Environment objects from JSON: the scenario fields `environment` and `environment_file`, with checks for unknown fields, sizes, duplicate ids, the room and drone start and target positions. Three example files in `configs/environments/`.
+
+### Changed
+- `tools/generate_data.py` skips the folder `environments` by default.
 
 
 ## [v3.0] — 2026-04-08 (LSTM Trajectory Prediction with VAE)
