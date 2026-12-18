@@ -718,6 +718,7 @@ def plot(csv_path: Path, out: Path, threshold: float, *, arms: list[str] | None 
    out.parent.mkdir(parents=True, exist_ok=True)
    fig.savefig(out, dpi=200)
    fig.savefig(out.with_suffix(".eps"))
+   fig.savefig(out.with_suffix(".svg"))
    plt.close(fig)
    print(f"wrote {out}")
    return out
